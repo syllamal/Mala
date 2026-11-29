@@ -169,6 +169,10 @@ nav button.on .ic{color:#6ee7b7}
   <main>
     <!-- ACCUEIL -->
     <section id="v-home">
+      <div class="card" id="pending-card" hidden>
+        <h3><span data-ic="check"></span> Paiements à valider</h3>
+        <div id="pending-list"></div>
+      </div>
       <div class="grid g4">
         <div class="card stat"><div class="ico" style="background:rgba(16,185,129,.2)"><span data-ic="arrowUp"></span></div><small>Entrées</small><b class="pos" id="s-in">0</b></div>
         <div class="card stat"><div class="ico" style="background:rgba(239,68,68,.2)"><span data-ic="arrowDown"></span></div><small>Dépenses</small><b class="neg" id="s-out">0</b></div>
@@ -205,7 +209,23 @@ nav button.on .ic{color:#6ee7b7}
     <!-- SAISIE -->
     <section id="v-saisie" hidden>
       <div class="card">
-        <h3><span data-ic="arrowUp" class="pos"></span> Nouveau paiement</h3>
+        <h3><span data-ic="wallet"></span> Payer ma cotisation</h3>
+        <div class="row">
+          <div style="min-width:0">
+            <div class="muted">Numéro marchand Orange Money</div>
+            <b id="merch-num" style="font-size:20px;letter-spacing:.05em">—</b>
+            <div class="muted" id="merch-name"></div>
+          </div>
+          <button class="ghost small" onclick="copyMerchant()">Copier</button>
+        </div>
+        <ol class="muted" style="margin:10px 0 0 18px;padding:0;line-height:1.7">
+          <li>Payez le montant sur le numéro marchand depuis Orange Money.</li>
+          <li>Notez le numéro de transaction reçu par SMS.</li>
+          <li>Saisissez-le ci-dessous. Le trésorier validera le paiement.</li>
+        </ol>
+      </div>
+      <div class="card">
+        <h3><span data-ic="arrowUp" class="pos"></span> <span id="pay-title">Déclarer un paiement</span></h3>
         <select id="p-member"></select>
         <div class="grid g2">
           <select id="p-type" onchange="onPayType()">
@@ -220,7 +240,8 @@ nav button.on .ic{color:#6ee7b7}
           <input id="p-date" type="date">
           <input id="p-note" placeholder="Note (facultatif)">
         </div>
-        <button style="width:100%" onclick="addPayment()"><span data-ic="check"></span> Enregistrer le paiement</button>
+        <input id="p-ref" placeholder="N° de transaction Orange Money (obligatoire pour un membre)">
+        <button style="width:100%" onclick="addPayment()"><span data-ic="check"></span> <span id="pay-btn-txt">Envoyer pour validation</span></button>
       </div>
       <div class="card">
         <h3><span data-ic="arrowDown" class="neg"></span> Nouvelle dépense</h3>
@@ -297,6 +318,11 @@ nav button.on .ic{color:#6ee7b7}
         <div class="grid g2">
           <input id="g-monthly" type="number" min="0" placeholder="Cotisation mensuelle">
           <input id="g-currency" placeholder="Devise (ex : F)">
+        </div>
+        <h3 style="margin-top:18px"><span data-ic="wallet"></span> Compte marchand</h3>
+        <div class="grid g2">
+          <input id="g-merch" placeholder="Numéro marchand Orange Money">
+          <input id="g-merch-name" placeholder="Nom affiché (ex : Syllala Kabila)">
         </div>
         <button id="g-save" style="width:100%" onclick="saveGroup()">Enregistrer</button>
         <p class="muted" id="g-note" style="margin:10px 0 0"></p>
@@ -536,7 +562,10 @@ function subscribe() {
 
 async function write(promise, msg) {
   const { error } = await promise;
-  if (error) { toast(error.message, true); return false; }
+  if (error) {
+    toast(error.code === '23505' ? 'Cette référence de transaction a déjà été enregistrée' : error.message, true);
+    return false;
+  }
   await refresh();
   if (msg) toast(msg);
   return true;
@@ -544,14 +573,14 @@ async function write(promise, msg) {
 
 /* ---------- Calculs ---------- */
 function totals() {
-  const inn = D.payments.reduce((a, p) => a + Number(p.amount), 0);
+  const inn = D.payments.filter(p => p.status === 'validated').reduce((a, p) => a + Number(p.amount), 0);
   const out = D.expenses.reduce((a, e) => a + Number(e.amount), 0);
   const caisse = D.caisse.reduce((a, c) => a + Number(c.amount), 0);
   return { inn, out, net: inn - out, caisse };
 }
 function monthlyPaid(memberId, month) {
   return D.payments
-    .filter(p => p.member_id === memberId && p.type === 'mensuelle' && p.date.slice(0, 7) === month)
+    .filter(p => p.member_id === memberId && p.type === 'mensuelle' && p.status === 'validated' && p.date.slice(0, 7) === month)
     .reduce((a, p) => a + Number(p.amount), 0);
 }
 function memberStatus(m) {
@@ -566,7 +595,7 @@ function statusBadge(s) {
 }
 function allEntries() {
   return [
-    ...D.payments.map(p => ({ kind: 'in', id: p.id, date: p.date, label: `${p.member_name} — ${PAY_TYPES[p.type] || p.type}`, amount: Number(p.amount), note: p.note || '' })),
+    ...D.payments.map(p => ({ kind: 'in', id: p.id, date: p.date, pending: p.status === 'pending', label: `${p.member_name} — ${PAY_TYPES[p.type] || p.type}${p.status === 'pending' ? ' (en attente)' : ''}`, amount: Number(p.amount), note: [p.note, p.reference ? 'Réf. ' + p.reference : ''].filter(Boolean).join(' · ') })),
     ...D.expenses.map(e => ({ kind: 'out', id: e.id, date: e.date, label: `${e.description} (${e.category})`, amount: Number(e.amount), note: '' }))
   ];
 }
@@ -597,6 +626,8 @@ function render() {
   document.title = group.name;
   $('today').textContent = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   renderSelects();
+  renderMerchant();
+  renderPending();
   renderMembers();
   renderHist();
   renderCaisse();
@@ -660,7 +691,7 @@ function drawCharts() {
     d.setMonth(d.getMonth() - i);
     months.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   }
-  const ins = months.map(k => D.payments.filter(p => p.date.startsWith(k)).reduce((a, p) => a + Number(p.amount), 0));
+  const ins = months.map(k => D.payments.filter(p => p.status === 'validated' && p.date.startsWith(k)).reduce((a, p) => a + Number(p.amount), 0));
   const outs = months.map(k => D.expenses.filter(e => e.date.startsWith(k)).reduce((a, e) => a + Number(e.amount), 0));
   const grid = { color: 'rgba(255,255,255,.06)' };
   const tick = { color: '#94a3b8' };
@@ -708,7 +739,7 @@ function renderMembers() {
   $('members').innerHTML = D.members.length
     ? D.members.map(m => {
         const st = memberStatus(m);
-        const total = D.payments.filter(p => p.member_id === m.id).reduce((a, p) => a + Number(p.amount), 0);
+        const total = D.payments.filter(p => p.member_id === m.id && p.status === 'validated').reduce((a, p) => a + Number(p.amount), 0);
         return `
         <div class="row">
           <div style="display:flex;gap:12px;align-items:center;min-width:0">
@@ -733,7 +764,7 @@ function renderMembers() {
 function renderHist() {
   if (view !== 'hist' && view !== 'reglages') return;
   const list = getFiltered();
-  const t = list.reduce((a, x) => { if (x.kind === 'in') a.i += x.amount; else a.o += x.amount; return a; }, { i: 0, o: 0 });
+  const t = list.reduce((a, x) => { if (x.pending) return a; if (x.kind === 'in') a.i += x.amount; else a.o += x.amount; return a; }, { i: 0, o: 0 });
   $('hist-tot').textContent = `${list.length} opération(s) · Entrées ${fmt(t.i)} · Dépenses ${fmt(t.o)}`;
   $('hist').innerHTML = list.length
     ? list.map(x => `
@@ -789,8 +820,10 @@ function fillSettings() {
   $('g-name').value = group.name;
   $('g-monthly').value = group.monthly;
   $('g-currency').value = group.currency;
+  $('g-merch').value = group.merchant_number || '';
+  $('g-merch-name').value = group.merchant_name || '';
   $('g-code').textContent = group.code;
-  ['g-name', 'g-monthly', 'g-currency'].forEach(i => { $(i).disabled = !isOwner; });
+  ['g-name', 'g-monthly', 'g-currency', 'g-merch', 'g-merch-name'].forEach(i => { $(i).disabled = !isOwner; });
   $('g-save').hidden = !isOwner;
   $('g-note').textContent = isOwner ? '' : 'Seul le créateur de la famille peut modifier ces paramètres.';
 }
@@ -805,12 +838,15 @@ async function addPayment() {
   const amount = parseInt(v('p-amount'), 10);
   if (!mid) return toast("Ajoutez d'abord un membre", true);
   if (!(amount > 0)) return toast('Montant invalide', true);
+  const ref = v('p-ref');
+  if (!isOwner() && !ref) return toast('Saisissez le numéro de transaction Orange Money', true);
   const m = D.members.find(x => x.id === mid);
   const ok = await write(sb.from('payments').insert({
     group_id: group.id, member_id: mid, member_name: m ? m.name : 'Inconnu',
-    type: $('p-type').value, amount, date: v('p-date') || today(), note: v('p-note'), created_by: user.id
-  }), 'Paiement enregistré');
-  if (ok) clearFields('p-amount', 'p-note');
+    type: $('p-type').value, amount, date: v('p-date') || today(), note: v('p-note'), created_by: user.id,
+    reference: ref, status: isOwner() ? 'validated' : 'pending'
+  }), isOwner() ? 'Paiement enregistré' : 'Paiement envoyé au trésorier pour validation');
+  if (ok) clearFields('p-amount', 'p-note', 'p-ref');
 }
 
 async function addExpense() {
@@ -898,7 +934,7 @@ async function saveGroup() {
   const name = v('g-name') || group.name;
   const monthly = parseInt(v('g-monthly'), 10) || 500;
   const currency = v('g-currency') || 'F';
-  const { error } = await sb.from('groups').update({ name, monthly, currency }).eq('id', group.id);
+  const { error } = await sb.from('groups').update({ name, monthly, currency, merchant_number: v('g-merch'), merchant_name: v('g-merch-name') }).eq('id', group.id);
   if (error) return toast(error.message, true);
   const { data } = await sb.from('groups').select('*').eq('id', group.id).single();
   if (data) group = data;
@@ -932,12 +968,55 @@ function printReport() {
   window.print();
 }
 
+/* ---------- Paiements : compte marchand, validation ---------- */
+function isOwner() { return !!group && !!user && group.owner === user.id; }
+
+function renderMerchant() {
+  $('merch-num').textContent = group.merchant_number || 'Non renseigné';
+  $('merch-name').textContent = group.merchant_name || '';
+  $('pay-title').textContent = isOwner() ? 'Enregistrer un paiement' : 'Déclarer un paiement';
+  $('pay-btn-txt').textContent = isOwner() ? 'Enregistrer le paiement' : 'Envoyer pour validation';
+}
+
+function copyMerchant() {
+  if (!group.merchant_number) return toast('Numéro marchand non renseigné', true);
+  navigator.clipboard?.writeText(group.merchant_number);
+  toast('Numéro copié');
+}
+
+function renderPending() {
+  const list = D.payments.filter(p => p.status === 'pending');
+  $('pending-card').hidden = list.length === 0;
+  $('pending-list').innerHTML = list.map(p => `
+    <div class="row">
+      <div style="min-width:0">
+        <b>${esc(p.member_name)}</b> · ${fmt(p.amount)}
+        <div class="muted">${esc(PAY_TYPES[p.type] || p.type)} · Réf. ${esc(p.reference || '—')} · ${new Date(p.date + 'T00:00').toLocaleDateString('fr-FR')}</div>
+      </div>
+      ${isOwner()
+        ? `<div style="display:flex;gap:6px">
+             <button class="small" onclick="validatePayment('${p.id}')" title="Valider">${ic('check', 'sm')}</button>
+             <button class="danger small" onclick="rejectPayment('${p.id}')" title="Refuser">${ic('x', 'sm')}</button>
+           </div>`
+        : '<span class="badge b-part">En attente</span>'}
+    </div>`).join('');
+}
+
+async function validatePayment(id) {
+  await write(sb.from('payments').update({ status: 'validated' }).eq('id', id), 'Paiement validé');
+}
+
+async function rejectPayment(id) {
+  if (!confirm('Refuser et supprimer ce paiement déclaré ?')) return;
+  await write(sb.from('payments').delete().eq('id', id), 'Paiement refusé');
+}
+
 /* ---------- Exposition aux boutons HTML ---------- */
 Object.assign(window, {
   go, switchAuth, authSubmit, logout, changePassword, createFamily, joinFamily,
   onPayType, addPayment, addExpense, addMember, editMember, deleteMember,
   renderHist, deleteEntry, exportCSV, addCaisse, delCaisse, addMeeting, deleteMeeting,
-  saveGroup, copyCode, printReport
+  saveGroup, copyCode, printReport, copyMerchant, validatePayment, rejectPayment
 });
 
 /* ---------- Démarrage ---------- */
