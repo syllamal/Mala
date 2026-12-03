@@ -1162,7 +1162,6 @@ $('p-date').value = today();
 $('e-date').value = today();
 $('a-pass').addEventListener('keydown', e => { if (e.key === 'Enter') authSubmit(); });
 $('f-code').addEventListener('keydown', e => { if (e.key === 'Enter') joinFamily(); });
-onPayType();
 
 (async function init() {
   if (!CONFIGURED) return show('setup');
