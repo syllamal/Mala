@@ -1,6 +1,6 @@
-// Service worker : permet d'ouvrir l'application hors ligne (coquille de l'app).
+// Service worker v2 : coquille hors ligne + notifications push.
 // Les données (Supabase) et les bibliothèques externes ne sont jamais mises en cache.
-const CACHE = 'syllala-v1';
+const CACHE = 'syllala-v2';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', event => {
@@ -19,10 +19,7 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Ne jamais intercepter les appels vers d'autres sites (Supabase, CDN)
   if (url.origin !== self.location.origin) return;
-
-  // Réseau d'abord, puis cache si hors ligne
   event.respondWith(
     fetch(req)
       .then(res => {
@@ -31,5 +28,32 @@ self.addEventListener('fetch', event => {
         return res;
       })
       .catch(() => caches.match(req).then(r => r || caches.match('./index.html')))
+  );
+});
+
+// Réception d'une notification push
+self.addEventListener('push', event => {
+  let data = { title: 'Syllala', body: 'Vous avez une nouvelle notification.', url: './index.html' };
+  try { data = Object.assign(data, event.data.json()); } catch (e) {}
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: 'icon-192.png',
+      badge: 'icon-192.png',
+      tag: data.tag || 'syllala',
+      data: { url: data.url || './index.html' }
+    })
+  );
+});
+
+// Ouvrir l'application quand on touche la notification
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const target = event.notification.data?.url || './index.html';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+      for (const c of list) { if ('focus' in c) return c.focus(); }
+      return clients.openWindow(target);
+    })
   );
 });
