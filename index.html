@@ -320,6 +320,15 @@ nav button.on .ic{color:#6ee7b7}
     <!-- RÉGLAGES -->
     <section id="v-reglages" hidden>
       <div class="card">
+        <h3><span data-ic="calendar"></span> Notifications</h3>
+        <p class="muted" style="margin-top:0">Recevez les rappels des réunions et des cotisations manquantes sur ce téléphone.</p>
+        <p class="muted" id="notif-ios" hidden>Sur iPhone : ajoutez d'abord l'application à l'écran d'accueil (bouton Partager, puis « Sur l'écran d'accueil »), puis ouvrez-la depuis cette icône.</p>
+        <div class="roleline">
+          <span id="notif-state" class="muted">Vérification…</span>
+          <button id="notif-btn" onclick="toggleNotifications()">Activer</button>
+        </div>
+      </div>
+      <div class="card">
         <h3><span data-ic="users"></span> Mes familles</h3>
         <div id="families"></div>
         <button class="ghost" style="width:100%;margin-top:6px" onclick="addFamily()"><span data-ic="plus"></span> Créer ou rejoindre une autre famille</button>
@@ -381,6 +390,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 /* ============ CONFIGURATION : à remplir avec votre projet Supabase ============ */
 const SUPABASE_URL = 'https://xjxucuuxmxwianecmqoj.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_zK4KkJEG95lvIOH1at82Cg_Km278mU_';
+const VAPID_PUBLIC_KEY = 'BDAR1Cq1HBF1ia3QFoYafY5U34iEgT1rYJhJLArKJqTU-UNOPeTZQZUiTWoeSCOK-Cc-o8wl5CUxDHU2bfiY4rg';
 /* ============================================================================= */
 
 const CONFIGURED = !SUPABASE_URL.startsWith('VOTRE');
@@ -663,7 +673,7 @@ function go(name) {
   view = name;
   VIEWS.forEach(x => { $('v-' + x).hidden = x !== name; });
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === name));
-  if (name === 'reglages') { fillSettings(); renderFamilies(); }
+  if (name === 'reglages') { fillSettings(); renderFamilies(); renderNotifState(); }
   if (name === 'membres') renderAccess();
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1079,12 +1089,71 @@ function printReport() {
   window.print();
 }
 
+/* ---------- Notifications push ---------- */
+function urlB64ToUint8Array(b64) {
+  const pad = '='.repeat((4 - (b64.length % 4)) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+
+function notifSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+async function currentSub() {
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+async function renderNotifState() {
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  $('notif-ios').hidden = !(isIOS && !standalone);
+  if (!notifSupported()) {
+    $('notif-state').textContent = 'Non disponible sur ce navigateur';
+    $('notif-btn').disabled = true;
+    return;
+  }
+  const sub = await currentSub();
+  const enabled = !!sub && Notification.permission === 'granted';
+  $('notif-state').textContent = enabled ? 'Activées sur cet appareil' : 'Désactivées';
+  $('notif-btn').textContent = enabled ? 'Désactiver' : 'Activer';
+  $('notif-btn').className = enabled ? 'ghost' : '';
+}
+
+async function toggleNotifications() {
+  if (!notifSupported()) return toast('Notifications non disponibles ici', true);
+  const sub = await currentSub();
+  if (sub) {
+    const endpoint = sub.endpoint;
+    await sb.from('push_subscriptions').delete().eq('endpoint', endpoint).eq('user_id', user.id);
+    await sub.unsubscribe();
+    toast('Notifications désactivées');
+    return renderNotifState();
+  }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') {
+    toast('Autorisez les notifications dans les réglages du navigateur', true);
+    return renderNotifState();
+  }
+  const reg = await navigator.serviceWorker.ready;
+  const newSub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlB64ToUint8Array(VAPID_PUBLIC_KEY) });
+  const j = newSub.toJSON();
+  const { error } = await sb.from('push_subscriptions').upsert(
+    { user_id: user.id, group_id: group.id, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth },
+    { onConflict: 'endpoint,group_id' }
+  );
+  if (error) { await newSub.unsubscribe(); return toast(error.message, true); }
+  toast('Notifications activées');
+  renderNotifState();
+}
+
 /* ---------- Exposition aux boutons HTML ---------- */
 Object.assign(window, {
   go, switchAuth, authSubmit, logout, changePassword, createFamily, joinFamily, addFamily, switchFamily,
   onPayType, addPayment, addExpense, addMember, editMember, deleteMember, renderHist,
   deleteEntry, exportCSV, addCaisse, delCaisse, addMeeting, deleteMeeting,
-  saveGroup, copyCode, printReport, copyMerchant, validatePayment, rejectPayment, setRole
+  saveGroup, copyCode, printReport, copyMerchant, validatePayment, rejectPayment, setRole, toggleNotifications
 });
 
 /* ---------- Démarrage ---------- */
