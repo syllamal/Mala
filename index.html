@@ -121,13 +121,31 @@ nav button.on .ic{color:#6ee7b7}
       <p class="muted" style="margin:0 0 18px">Gestion familiale partagée</p>
     </div>
     <div class="tabs">
-      <button id="tab-login" class="on" onclick="switchAuth('login')">Connexion</button>
-      <button id="tab-signup" onclick="switchAuth('signup')">Inscription</button>
+      <button id="m-email" class="on" onclick="setMethod('email')">Par email</button>
+      <button id="m-phone" onclick="setMethod('phone')">Par téléphone</button>
     </div>
-    <div id="f-name-wrap" hidden><input id="a-name" placeholder="Nom complet"></div>
-    <input id="a-email" type="email" placeholder="Adresse email" autocomplete="email">
-    <input id="a-pass" type="password" placeholder="Mot de passe (6 caractères min.)" autocomplete="current-password">
-    <button id="a-go" style="width:100%" onclick="authSubmit()">Se connecter</button>
+
+    <div id="block-email">
+      <div class="tabs" id="auth-tabs">
+        <button id="tab-login" class="on" onclick="switchAuth('login')">Connexion</button>
+        <button id="tab-signup" onclick="switchAuth('signup')">Inscription</button>
+      </div>
+      <div id="f-name-wrap" hidden><input id="a-name" placeholder="Nom complet"></div>
+      <input id="a-email" type="email" placeholder="Adresse email" autocomplete="email">
+      <input id="a-pass" type="password" placeholder="Mot de passe (6 caractères min.)" autocomplete="current-password">
+      <button id="a-go" style="width:100%" onclick="authSubmit()">Se connecter</button>
+    </div>
+
+    <div id="block-phone" hidden>
+      <input id="a-phone-name" placeholder="Nom complet (première inscription)">
+      <input id="a-phone" type="tel" placeholder="Numéro, ex : +223 70 00 00 00" autocomplete="tel">
+      <button id="a-sendcode" style="width:100%" onclick="sendCode()">Recevoir le code par SMS</button>
+      <div id="otp-wrap" hidden style="margin-top:10px">
+        <input id="a-otp" inputmode="numeric" maxlength="6" placeholder="Code à 6 chiffres" style="text-align:center;font-size:20px;letter-spacing:.3em">
+        <button style="width:100%" onclick="verifyCode()">Valider le code</button>
+      </div>
+    </div>
+
     <div class="muted" style="text-align:center;margin:14px 0 10px">ou</div>
     <button class="ghost" style="width:100%" onclick="loginGoogle()">Continuer avec Google</button>
   </div>
@@ -578,7 +596,7 @@ async function loadRole() {
 }
 
 async function saveMyName() {
-  const name = user.user_metadata?.full_name || user.email;
+  const name = user.user_metadata?.full_name || user.email || user.phone || '';
   await sb.from('group_members').update({ name }).eq('group_id', group.id).eq('user_id', user.id);
 }
 
@@ -1181,6 +1199,42 @@ async function toggleNotifications() {
   renderNotifState();
 }
 
+/* ---------- Connexion par téléphone (code SMS) ---------- */
+function setMethod(m) {
+  $('block-email').hidden = m !== 'email';
+  $('block-phone').hidden = m !== 'phone';
+  $('m-email').classList.toggle('on', m === 'email');
+  $('m-phone').classList.toggle('on', m === 'phone');
+}
+
+function normPhone(p) {
+  const s = p.replace(/[\s.\-()]/g, '');
+  if (s.startsWith('+')) return s;
+  if (/^\d{8}$/.test(s)) return '+223' + s; // numéro malien à 8 chiffres
+  return s;
+}
+
+async function sendCode() {
+  const phone = normPhone(v('a-phone'));
+  if (!/^\+\d{8,15}$/.test(phone)) return toast('Numéro invalide, ex : +223 70 00 00 00', true);
+  const full_name = v('a-phone-name');
+  const { error } = await sb.auth.signInWithOtp({ phone, options: { data: { full_name } } });
+  if (error) return toast(error.message, true);
+  $('otp-wrap').hidden = false;
+  $('a-otp').focus();
+  toast('Code envoyé par SMS');
+}
+
+async function verifyCode() {
+  const phone = normPhone(v('a-phone'));
+  const token = v('a-otp');
+  if (!/^\d{6}$/.test(token)) return toast('Saisissez le code à 6 chiffres', true);
+  const { data, error } = await sb.auth.verifyOtp({ phone, token, type: 'sms' });
+  if (error) return toast(error.message, true);
+  user = data.user;
+  enterApp();
+}
+
 /* ---------- Connexion avec Google ---------- */
 async function loginGoogle() {
   const redirectTo = location.origin + location.pathname;
@@ -1194,7 +1248,7 @@ let chatUrls = new Map();
 let chatChannel = null;
 let rec = null, recChunks = [], recStart = 0, recTimer = null, recStream = null;
 
-function myName() { return user.user_metadata?.full_name || user.email; }
+function myName() { return user.user_metadata?.full_name || user.email || user.phone || 'Membre'; }
 
 function subscribeChat() {
   if (chatChannel) sb.removeChannel(chatChannel);
@@ -1355,7 +1409,7 @@ Object.assign(window, {
   go, switchAuth, authSubmit, logout, changePassword, createFamily, joinFamily, addFamily, switchFamily,
   onPayType, addPayment, addExpense, addMember, editMember, deleteMember, renderHist,
   deleteEntry, exportCSV, addCaisse, delCaisse, addMeeting, deleteMeeting,
-  saveGroup, copyCode, printReport, copyMerchant, validatePayment, rejectPayment, setRole, toggleNotifications, loginGoogle,
+  saveGroup, copyCode, printReport, copyMerchant, validatePayment, rejectPayment, setRole, toggleNotifications, loginGoogle, setMethod, sendCode, verifyCode,
   sendText, sendImageFile, toggleRecord, deleteMsg
 });
 
