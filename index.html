@@ -81,6 +81,9 @@ nav button.on{color:#fff;background:linear-gradient(135deg,rgba(16,185,129,.35),
 nav button.on .ic{color:#6ee7b7}
 .filters{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}
 .roleline{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.chatbar{position:fixed;left:50%;transform:translateX(-50%);bottom:86px;width:min(560px,calc(100% - 24px));display:flex;gap:6px;align-items:center;background:rgba(15,23,42,.92);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:22px;padding:8px;z-index:49;box-shadow:0 14px 34px rgba(0,0,0,.4)}
+.chatbar input{flex:1;min-width:0;margin:0;padding:10px 12px}
+.chat-btn{width:42px;height:42px;padding:0;border-radius:14px;flex-shrink:0;cursor:pointer}
 #toast{position:fixed;top:16px;left:50%;transform:translate(-50%,-110px);background:linear-gradient(135deg,#10b981,#0d9488);color:#fff;padding:13px 20px;border-radius:16px;font-weight:700;transition:transform .4s cubic-bezier(.2,.9,.3,1.2);z-index:200;max-width:92%;box-shadow:0 12px 30px rgba(0,0,0,.35);display:flex;gap:8px;align-items:center}
 #toast.err{background:linear-gradient(135deg,#ef4444,#be123c)}
 #toast.show{transform:translate(-50%,0)}
@@ -125,6 +128,8 @@ nav button.on .ic{color:#6ee7b7}
     <input id="a-email" type="email" placeholder="Adresse email" autocomplete="email">
     <input id="a-pass" type="password" placeholder="Mot de passe (6 caractères min.)" autocomplete="current-password">
     <button id="a-go" style="width:100%" onclick="authSubmit()">Se connecter</button>
+    <div class="muted" style="text-align:center;margin:14px 0 10px">ou</div>
+    <button class="ghost" style="width:100%" onclick="loginGoogle()">Continuer avec Google</button>
   </div>
 </section>
 
@@ -317,6 +322,15 @@ nav button.on .ic{color:#6ee7b7}
       <div id="meetings"></div>
     </section>
 
+    <!-- ÉCHANGE -->
+    <section id="v-chat" hidden>
+      <div class="card" style="padding:14px 16px">
+        <h3 style="margin:0"><span data-ic="chat"></span> Échange de la famille</h3>
+        <p class="muted" style="margin:4px 0 0">Messages, vocaux et photos, visibles uniquement par les membres de cette famille.</p>
+      </div>
+      <div id="chat-list" style="padding:4px 2px 170px;max-height:calc(100vh - 230px);overflow-y:auto"></div>
+    </section>
+
     <!-- RÉGLAGES -->
     <section id="v-reglages" hidden>
       <div class="card">
@@ -371,8 +385,19 @@ nav button.on .ic{color:#6ee7b7}
     <button data-v="membres" class="admin-only" onclick="go('membres')"><span data-ic="users"></span>Membres</button>
     <button data-v="hist" onclick="go('hist')"><span data-ic="history"></span>Historique</button>
     <button data-v="caisse" onclick="go('caisse')"><span data-ic="calendar"></span>Réunions</button>
+    <button data-v="chat" onclick="go('chat')"><span data-ic="chat"></span>Échange</button>
     <button data-v="reglages" onclick="go('reglages')"><span data-ic="settings"></span>Réglages</button>
   </nav>
+</div>
+
+<div id="chatbar" class="chatbar no-print" hidden>
+  <label class="ghost chat-btn" title="Envoyer une photo" style="display:inline-flex;align-items:center;justify-content:center">
+    <span data-ic="image"></span>
+    <input type="file" accept="image/*" style="display:none" onchange="sendImageFile(this.files[0]); this.value=''">
+  </label>
+  <button id="mic-btn" class="ghost chat-btn" onclick="toggleRecord()" title="Message vocal (2 min max)"><span data-ic="mic"></span></button>
+  <input id="chat-input" placeholder="Votre message…" onkeydown="if (event.key === 'Enter') sendText()">
+  <button class="chat-btn" onclick="sendText()" title="Envoyer"><span data-ic="send"></span></button>
 </div>
 
 <div id="toast"></div>
@@ -419,7 +444,11 @@ const I = {
   coins: '<circle cx="8" cy="8" r="6"/><path d="M18.1 10.4A6 6 0 1 1 10.4 18.1"/>',
   check: '<path d="M20 6L9 17l-5-5"/>',
   x: '<path d="M18 6L6 18M6 6l12 12"/>',
-  chart: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>'
+  chart: '<path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/>',
+  chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  mic: '<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v4"/>',
+  image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+  send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>'
 };
 function ic(name, cls = '') {
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[name] || ''}</svg>`;
@@ -609,6 +638,7 @@ async function refresh() {
 }
 
 function subscribe() {
+  subscribeChat();
   channels.forEach(c => sb.removeChannel(c));
   channels = ['members', 'payments', 'expenses', 'meetings', 'caisse'].map(t =>
     sb.channel('rt-' + group.id + '-' + t)
@@ -667,13 +697,15 @@ function getFiltered() {
 }
 
 /* ---------- Navigation ---------- */
-const VIEWS = ['home', 'saisie', 'membres', 'hist', 'caisse', 'reglages'];
+const VIEWS = ['home', 'saisie', 'membres', 'hist', 'caisse', 'chat', 'reglages'];
 function go(name) {
   if (name === 'membres' && !isAdmin()) name = 'home';
   view = name;
   VIEWS.forEach(x => { $('v-' + x).hidden = x !== name; });
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === name));
   if (name === 'reglages') { fillSettings(); renderFamilies(); renderNotifState(); }
+  $('chatbar').hidden = name !== 'chat';
+  if (name === 'chat') loadChat();
   if (name === 'membres') renderAccess();
   render();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -691,6 +723,7 @@ function render() {
   renderMembers();
   renderHist();
   renderCaisse();
+  renderChat();
   renderHome();
 }
 
@@ -1148,12 +1181,182 @@ async function toggleNotifications() {
   renderNotifState();
 }
 
+/* ---------- Connexion avec Google ---------- */
+async function loginGoogle() {
+  const redirectTo = location.origin + location.pathname;
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+  if (error) toast(error.message, true);
+}
+
+/* ---------- Espace d'échange : messages, vocaux, photos ---------- */
+let chatMsgs = [];
+let chatUrls = new Map();
+let chatChannel = null;
+let rec = null, recChunks = [], recStart = 0, recTimer = null, recStream = null;
+
+function myName() { return user.user_metadata?.full_name || user.email; }
+
+function subscribeChat() {
+  if (chatChannel) sb.removeChannel(chatChannel);
+  chatChannel = sb.channel('chat-' + group.id)
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'messages', filter: `group_id=eq.${group.id}` }, () => loadChat())
+    .subscribe();
+}
+
+async function loadChat() {
+  const { data, error } = await sb.from('messages').select('*')
+    .eq('group_id', group.id).order('created_at', { ascending: false }).limit(100);
+  if (error) return toast(error.message, true);
+  chatMsgs = (data || []).reverse();
+  const paths = chatMsgs.filter(m => m.file_path).map(m => m.file_path);
+  if (paths.length) {
+    const { data: signed } = await sb.storage.from('chat').createSignedUrls(paths, 3600);
+    (signed || []).forEach(s => { if (s.signedUrl) chatUrls.set(s.path, s.signedUrl); });
+  }
+  renderChat();
+}
+
+function renderChat() {
+  if (view !== 'chat') return;
+  $('chat-list').innerHTML = chatMsgs.length ? chatMsgs.map(m => {
+    const mine = m.user_id === user.id;
+    const url = chatUrls.get(m.file_path) || '';
+    let content = '';
+    if (m.kind === 'text') content = `<div style="white-space:pre-wrap;word-break:break-word">${esc(m.body)}</div>`;
+    if (m.kind === 'image') content = url
+      ? `<img src="${esc(url)}" alt="Photo" onclick="window.open(this.src,'_blank')" style="max-width:100%;border-radius:12px;display:block;cursor:pointer">`
+      : '<span class="muted">Photo indisponible</span>';
+    if (m.kind === 'audio') content = url
+      ? `<audio controls preload="none" src="${esc(url)}" style="max-width:240px"></audio><div style="font-size:11px;opacity:.75">${m.duration} s</div>`
+      : '<span class="muted">Vocal indisponible</span>';
+    const canDelete = mine || isAdmin();
+    return `
+      <div style="display:flex;flex-direction:column;align-items:${mine ? 'flex-end' : 'flex-start'};margin-bottom:10px">
+        ${mine ? '' : `<div class="muted" style="font-size:12px;margin:0 6px 3px">${esc(m.sender_name || 'Membre')}</div>`}
+        <div style="max-width:82%;padding:10px 12px;border-radius:16px;${mine
+          ? 'background:linear-gradient(135deg,#10b981,#0d9488);color:#fff;border-bottom-right-radius:6px'
+          : 'background:var(--glass);border:1px solid var(--line);border-bottom-left-radius:6px'}">
+          ${content}
+          <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-top:4px;font-size:11px;opacity:.8">
+            <span>${new Date(m.created_at).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}</span>
+            ${canDelete ? `<button class="ghost small" style="padding:2px 8px;font-size:11px;box-shadow:none" onclick="deleteMsg('${m.id}')">Supprimer</button>` : ''}
+          </div>
+        </div>
+      </div>`;
+  }).join('') : '<p class="muted" style="text-align:center">Aucun message pour le moment. Dites bonjour à la famille !</p>';
+  const list = $('chat-list');
+  list.scrollTop = list.scrollHeight;
+}
+
+async function insertMsg(row) {
+  const { error } = await sb.from('messages').insert({ group_id: group.id, user_id: user.id, sender_name: myName(), ...row });
+  if (error) return toast(error.message, true);
+  loadChat();
+}
+
+async function uploadChat(blob, ext, type) {
+  const path = `${group.id}/${user.id}-${Date.now()}.${ext}`;
+  const { error } = await sb.storage.from('chat').upload(path, blob, { contentType: type });
+  if (error) { toast(error.message, true); return null; }
+  return path;
+}
+
+async function sendText() {
+  const body = v('chat-input');
+  if (!body) return;
+  $('chat-input').value = '';
+  await insertMsg({ kind: 'text', body });
+}
+
+function shrinkImage(file, max) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const r = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * r);
+      c.height = Math.round(img.height * r);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      c.toBlob(b => (b ? resolve(b) : reject(new Error('Conversion impossible'))), 'image/jpeg', 0.82);
+    };
+    img.onerror = () => reject(new Error('Image illisible'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+async function sendImageFile(file) {
+  if (!file) return;
+  if (!file.type.startsWith('image/')) return toast('Choisissez une photo', true);
+  if (file.size > 10 * 1024 * 1024) return toast('Photo trop lourde (10 Mo max)', true);
+  try {
+    toast('Envoi de la photo…');
+    const blob = await shrinkImage(file, 1280);
+    const path = await uploadChat(blob, 'jpg', 'image/jpeg');
+    if (path) await insertMsg({ kind: 'image', file_path: path });
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+function setMicUI(on) {
+  const b = $('mic-btn');
+  b.className = on ? 'danger chat-btn' : 'ghost chat-btn';
+  b.title = on ? 'Arrêter et envoyer' : 'Message vocal (2 min max)';
+}
+
+async function toggleRecord() {
+  if (rec) { rec.stop(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    return toast('Enregistrement vocal non disponible sur cet appareil', true);
+  }
+  try {
+    recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    return toast('Autorisez le micro dans le navigateur', true);
+  }
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg']
+    .find(t => MediaRecorder.isTypeSupported(t)) || '';
+  rec = new MediaRecorder(recStream, type ? { mimeType: type } : {});
+  recChunks = [];
+  rec.ondataavailable = e => { if (e.data.size) recChunks.push(e.data); };
+  rec.onstop = async () => {
+    recStream.getTracks().forEach(t => t.stop());
+    clearInterval(recTimer);
+    const duration = Math.max(1, Math.round((Date.now() - recStart) / 1000));
+    const mime = rec.mimeType || 'audio/webm';
+    const blob = new Blob(recChunks, { type: mime });
+    rec = null;
+    setMicUI(false);
+    if (blob.size < 1000) return toast('Vocal trop court', true);
+    const ext = mime.includes('mp4') ? 'm4a' : mime.includes('ogg') ? 'ogg' : 'webm';
+    const path = await uploadChat(blob, ext, mime);
+    if (path) await insertMsg({ kind: 'audio', file_path: path, duration });
+  };
+  recStart = Date.now();
+  rec.start();
+  setMicUI(true);
+  recTimer = setTimeout(() => { if (rec) rec.stop(); }, 120000);
+}
+
+async function deleteMsg(id) {
+  const m = chatMsgs.find(x => x.id === id);
+  if (!m || !confirm('Supprimer ce message ?')) return;
+  const { error } = await sb.from('messages').delete().eq('id', id);
+  if (error) return toast(error.message, true);
+  if (m.file_path) {
+    try { await sb.storage.from('chat').remove([m.file_path]); } catch (e) {}
+  }
+  loadChat();
+}
+
 /* ---------- Exposition aux boutons HTML ---------- */
 Object.assign(window, {
   go, switchAuth, authSubmit, logout, changePassword, createFamily, joinFamily, addFamily, switchFamily,
   onPayType, addPayment, addExpense, addMember, editMember, deleteMember, renderHist,
   deleteEntry, exportCSV, addCaisse, delCaisse, addMeeting, deleteMeeting,
-  saveGroup, copyCode, printReport, copyMerchant, validatePayment, rejectPayment, setRole, toggleNotifications
+  saveGroup, copyCode, printReport, copyMerchant, validatePayment, rejectPayment, setRole, toggleNotifications, loginGoogle,
+  sendText, sendImageFile, toggleRecord, deleteMsg
 });
 
 /* ---------- Démarrage ---------- */
@@ -1162,7 +1365,6 @@ $('p-date').value = today();
 $('e-date').value = today();
 $('a-pass').addEventListener('keydown', e => { if (e.key === 'Enter') authSubmit(); });
 $('f-code').addEventListener('keydown', e => { if (e.key === 'Enter') joinFamily(); });
-
 (async function init() {
   if (!CONFIGURED) return show('setup');
   const { data: { session } } = await sb.auth.getSession();
